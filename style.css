@@ -315,7 +315,8 @@ main {
 .food-item .cat-label { color: var(--text-secondary); font-size: 12px; width: 34px; flex: none; }
 .food-item .food-cal { color: var(--text-primary); font-variant-numeric: tabular-nums; flex: 1; }
 .food-item .food-protein { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
-.food-item .food-del {
+.food-item .food-del,
+.food-item .hist-food-del {
   border: none;
   background: none;
   color: var(--text-muted);
@@ -339,9 +340,10 @@ main {
   font-size: 16px; /* 低于16px时iOS Safari聚焦输入框会自动放大整页 */
   color: var(--text-primary);
 }
-.add-row .cal-input { flex: 1.3; min-width: 0; width: 0; }
-.add-row .protein-input { flex: 1; min-width: 0; width: 0; }
-.add-row .cat-toggle {
+.add-row .cal-input, .add-row .hist-cal-input { flex: 1.3; min-width: 0; width: 0; }
+.add-row .protein-input, .add-row .hist-protein-input { flex: 1; min-width: 0; width: 0; }
+.add-row .cat-toggle,
+.add-row .hist-cat-toggle {
   --cat-color: var(--series-blue);
   flex: none;
   border: 1px solid var(--border);
@@ -353,7 +355,8 @@ main {
   font-weight: 500;
   white-space: nowrap;
 }
-.add-row .add-btn {
+.add-row .add-btn,
+.add-row .hist-add-btn {
   flex: none;
   border: none;
   background: var(--series-blue);
@@ -840,12 +843,23 @@ main {
   padding: 0 8px 0 0;
 }
 .detail-header h2 {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 17px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.detail-header .detail-edit-btn {
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--series-blue);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 4px;
 }
 .detail-body { padding: 6px 16px; }
 
