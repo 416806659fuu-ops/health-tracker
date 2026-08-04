@@ -8,6 +8,18 @@ const LEGACY_CACHE_KEYS = ['health-tracker-cache-v2'];
 // 必须持久化：长期离线时关掉 app 再打开，也得知道「本机还有 X 天没传」，
 // 更重要的是启动时靠它判断绝不能拿服务器数据覆盖本机。
 const DIRTY_KEY = 'health-tracker-dirty-since';
+// 本机上次确认跟服务器一致时，服务器内容的指纹（不存内容本身，只存哈希）。
+// 上传前拿它跟服务器「现在」的指纹比一比：不一样就说明别的设备在这之间
+// 已经传过更新的记录，直接覆盖会把它冲掉——这就是多设备之间丢数据的成因。
+const SERVER_SNAPSHOT_KEY = 'health-tracker-server-snapshot';
+
+function simpleHash(str) {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  }
+  return h.toString(36);
+}
 
 // ---- IndexedDB 镜像：localStorage 的第二保险 ----
 // 记录是每天的命根子，只靠 localStorage 一份不放心（系统空间紧张时
@@ -182,12 +194,14 @@ async function bootState() {
     }
     const res = await fetch(`${url}?token=${encodeURIComponent(token)}`);
     if (!res.ok) throw new Error('bad status');
-    const data = await res.json();
+    const text = await res.text();
+    const data = JSON.parse(text);
     if (data.error) throw new Error(data.error);
     state = mergeIntoDefaults(data);
     offline = false;
     notConfigured = false;
     cacheLocally();
+    localStorage.setItem(SERVER_SNAPSHOT_KEY, simpleHash(text));
   } catch (e) {
     offline = true;
   }
@@ -210,17 +224,22 @@ async function refreshFromServer() {
     const res = await fetch(`${url}?token=${encodeURIComponent(token)}`, { signal: ctrl.signal });
     clearTimeout(timer);
     if (!res.ok) throw new Error('bad status');
-    const data = await res.json();
+    const text = await res.text();
+    const data = JSON.parse(text);
     if (data.error) throw new Error(data.error);
     offline = false;
     if (dirtySince) {
       // 本机有没上传的记录：绝不能拿服务器数据覆盖本机。
-      // （服务器那份此刻是旧的；等用户点「上传」把本机推上去。）
+      // （服务器那份此刻是旧的；等用户点「上传」把本机推上去，届时会自动
+      // 检查这期间服务器是否被别的设备改过，见 syncToServer()。这里故意
+      // 不更新 SERVER_SNAPSHOT_KEY——它要留着代表"本机数据是基于哪个服务器
+      // 版本做的"，不能因为看了一眼新版本就当作本机已经跟上了。）
       updateSaveBar('dirty');
       return;
     }
     state = mergeIntoDefaults(data);
     cacheLocally();
+    localStorage.setItem(SERVER_SNAPSHOT_KEY, simpleHash(text));
     switchView(currentViewName()); // 用最新数据重画当前页
     updateSaveBar('synced');
   } catch (e) {
@@ -305,11 +324,57 @@ function updateSaveBar(mode) {
   else status.textContent = '';
 }
 
+// GET 一次服务器现在的内容，返回原始文本；超时/离线/服务器错误都返回 null。
+async function fetchServerText(url, token) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(`${url}?token=${encodeURIComponent(token)}`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    return await res.text();
+  } catch (e) {
+    return null;
+  }
+}
+
 async function syncToServer() {
   updateSaveBar('saving');
   try {
     const { url, token } = getApiConfig();
     if (!url || !token) throw new Error('not configured');
+
+    // 上传前先看一眼服务器现在的样子：如果跟本机上次确认一致时见过的指纹
+    // 不一样，说明别的设备在这之间已经传过更新的记录，直接覆盖会把它冲掉——
+    // 这正是"手机传完、电脑一开又变回旧数据"这个丢数据 bug 的成因。查不到
+    // 服务器现在的样子就没法判断，宁可上传失败也不要冒险盲传。
+    const checkText = await fetchServerText(url, token);
+    if (checkText === null) throw new Error('cannot verify server state');
+    const knownHash = localStorage.getItem(SERVER_SNAPSHOT_KEY);
+    const serverHash = simpleHash(checkText);
+    if (knownHash && serverHash !== knownHash) {
+      const serverData = JSON.parse(checkText);
+      if (serverData.error) throw new Error(serverData.error);
+      const adopt = confirm(
+        '服务器上有其他设备更新过的记录，现在上传会把它覆盖掉。\n\n' +
+        '点"确定"：放弃本机这份未上传的修改，改用服务器最新数据；\n' +
+        '点"取消"：先不动，记录仍留在本机，稍后再决定。'
+      );
+      if (adopt) {
+        state = mergeIntoDefaults(serverData);
+        cacheLocally();
+        localStorage.setItem(SERVER_SNAPSHOT_KEY, serverHash);
+        dirty = false;
+        dirtySince = null;
+        localStorage.removeItem(DIRTY_KEY);
+        switchView(currentViewName());
+        updateSaveBar('synced');
+      } else {
+        updateSaveBar('dirty');
+      }
+      return;
+    }
+
     // 不显式设置 Content-Type，让浏览器默认用 text/plain，
     // 避免触发 CORS 预检请求（Apps Script Web App 不支持 OPTIONS 预检）。
     const res = await fetch(url, {
@@ -323,6 +388,12 @@ async function syncToServer() {
     dirty = false;
     dirtySince = null;
     localStorage.removeItem(DIRTY_KEY);
+    // 上传成功后再拉一次，把服务器写回的规范形式记成新指纹——直接哈希本机
+    // state 不可靠，经过 Sheet 一趟往返，字段顺序/格式可能已经不一样了。
+    // 这一步失败不影响本次上传已经成功的事实，只是下次指纹对比会失准，
+    // 顶多让下次上传多问一次"要不要用服务器数据"，不会丢东西。
+    const freshText = await fetchServerText(url, token);
+    if (freshText !== null) localStorage.setItem(SERVER_SNAPSHOT_KEY, simpleHash(freshText));
     updateSaveBar('saved');
   } catch (e) {
     offline = true;
