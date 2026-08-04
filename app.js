@@ -206,11 +206,28 @@ function showConfigHint() {
   const status = document.getElementById('save-status');
   status.textContent = '还没连后端，点这里设置';
   status.style.cursor = 'pointer';
-  status.onclick = () => {
-    localStorage.removeItem('api_url');
-    localStorage.removeItem('api_token');
-    location.reload();
-  };
+  status.onclick = reconfigureApi;
+}
+
+// 重新设置后端地址/密码：必须在这里直接弹 prompt，不能指望清掉
+// localStorage 后 reload 走 bootState() 重新问——本机只要有缓存，
+// boot() 根本不会调用 bootState()，prompt() 就永远不会弹出来，
+// 这正是"点了没反应"这个 bug 的成因。
+function reconfigureApi() {
+  localStorage.removeItem('api_url');
+  localStorage.removeItem('api_token');
+  const status = document.getElementById('save-status');
+  status.onclick = null;
+  status.style.cursor = '';
+  const { url, token } = getApiConfig();
+  if (!url || !token) {
+    notConfigured = true;
+    showConfigHint();
+    return;
+  }
+  notConfigured = false;
+  showToast('后端设置已更新，正在连接…');
+  refreshFromServer();
 }
 
 // ---- 本机记录 / 上传条 ----

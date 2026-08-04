@@ -16,11 +16,7 @@ function initSettings() {
   document.getElementById('export-btn').addEventListener('click', exportData);
   document.getElementById('import-input').addEventListener('change', importData);
   document.getElementById('clear-btn').addEventListener('click', clearData);
-  document.getElementById('reset-api-btn').addEventListener('click', () => {
-    localStorage.removeItem('api_url');
-    localStorage.removeItem('api_token');
-    location.reload();
-  });
+  document.getElementById('reset-api-btn').addEventListener('click', reconfigureApi);
 }
 
 function renderRecordSafely() {
