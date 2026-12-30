@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>摄入记录</title>
+<meta name="theme-color" content="#f6f5f1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="摄入记录">
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1d1d1b; --muted: #8a8a84;
+    --line: #e6e4dd; --accent: #1c5cab; --accent-soft: #e8eef8;
+    --green: #2f7d4f; --red: #b8432f;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.4 -apple-system, "PingFang SC", "Hiragino Sans", system-ui, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 32px); }
+
+  .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+  .clock { font-size: 15px; color: var(--muted); }
+  .clock b { color: var(--ink); font-size: 22px; font-weight: 600; margin-right: 6px; }
+  .sync { font-size: 12px; color: var(--muted); background: none; border: 0; padding: 4px 0; }
+  .sync.dirty { color: var(--red); }
+  .sync.ok { color: var(--green); }
+
+  .totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .total { background: var(--card); border-radius: 14px; padding: 12px 14px; }
+  .total .v { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .total .v small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 3px; }
+  .total .l { font-size: 12px; color: var(--muted); }
+
+  .card { background: var(--card); border-radius: 16px; padding: 14px; margin-bottom: 16px; }
+  label.f { display: block; font-size: 12px; color: var(--muted); margin: 0 0 4px 2px; }
+  input { width: 100%; min-width: 0; font: inherit; font-size: 17px; padding: 11px 12px; border: 1px solid var(--line);
+    border-radius: 10px; background: #fff; color: var(--ink); outline: none; }
+  input:focus { border-color: var(--accent); }
+  .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+
+  .sugs { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .sug { text-align: left; font: inherit; font-size: 14px; border: 1px solid var(--line); background: #fff;
+    border-radius: 10px; padding: 8px 10px; color: var(--ink); }
+  .sug.on { border-color: var(--accent); background: var(--accent-soft); }
+  .sug span { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 2px 0; min-height: 16px; }
+
+  .add { width: 100%; margin-top: 12px; font: inherit; font-size: 17px; font-weight: 600; padding: 13px;
+    border: 0; border-radius: 12px; background: var(--accent); color: #fff; }
+  .add:disabled { opacity: .35; }
+
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 2px 8px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .chip { font: inherit; font-size: 14px; border: 0; background: var(--card); border-radius: 999px;
+    padding: 8px 12px; color: var(--ink); }
+  .chip small { color: var(--muted); margin-left: 4px; }
+  .chip.edit { background: none; color: var(--muted); border: 1px dashed var(--line); }
+  .presets.editing .chip:not(.edit)::after { content: " ✕"; color: var(--red); }
+
+  .list { background: var(--card); border-radius: 16px; overflow: hidden; }
+  .item { display: grid; grid-template-columns: 46px 1fr auto 32px; align-items: center; gap: 6px;
+    padding: 11px 12px; border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .item .t { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .item .n { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .k { font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
+  .item .k small { display: block; font-size: 12px; color: var(--muted); }
+  .item .x { border: 0; background: none; color: var(--muted); font-size: 18px; padding: 4px; }
+  .empty { padding: 18px; text-align: center; color: var(--muted); font-size: 14px; }
+
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%);
+    background: var(--ink); color: #fff; font-size: 14px; padding: 9px 16px; border-radius: 999px;
+    opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div class="clock"><b id="clock">--:--</b><span id="date"></span></div>
+    <button class="sync" id="sync">本地</button>
+  </div>
+
+  <div class="totals">
+    <div class="total"><div class="v" id="sum-cal">0<small>kcal</small></div><div class="l">今日热量</div></div>
+    <div class="total"><div class="v" id="sum-pro">0<small>g</small></div><div class="l">今日蛋白质</div></div>
+  </div>
+
+  <div class="card">
+    <label class="f" for="name">吃了什么</label>
+    <input id="name" placeholder="输入食物名称，如：鸡胸肉、米饭、鸡蛋" autocomplete="off">
+    <div class="sugs" id="sugs"></div>
+    <div class="row">
+      <div><label class="f" for="grams" id="grams-label">重量 g</label><input id="grams" inputmode="decimal" placeholder="—"></div>
+      <div><label class="f" for="cal">热量 kcal</label><input id="cal" inputmode="decimal" placeholder="0"></div>
+      <div><label class="f" for="pro">蛋白质 g</label><input id="pro" inputmode="decimal" placeholder="0"></div>
+    </div>
+    <div class="hint" id="hint"></div>
+    <button class="add" id="add" disabled>记录</button>
+  </div>
+
+  <h2>常吃（点一下直接记录）</h2>
+  <div class="presets" id="presets"></div>
+
+  <h2>今天</h2>
+  <div class="list" id="list"></div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+// ===== 食物库：每 100g 的参考值（日本食品标准成分表 / 包装标示的常见值，仅供估算）=====
+// d: 默认份量(g)，u: 份量的叫法
+const FOODS = [
+  { n: '米饭（生米）', a: ['大米','生米','米','白米','精白米','米饭生','こめ','米(生)'], k: 346, p: 6.1, d: 50, u: '生米' },
+  { n: '米饭（熟）', a: ['米饭','白饭','饭','ご飯','ごはん','ライス'], k: 156, p: 2.5, d: 150 },
+  { n: '水煮鸡胸肉', a: ['鸡胸肉','鸡胸','鸡肉','鶏むね','鶏胸','チキン','水煮鸡胸'], k: 130, p: 25, d: 100 },
+  { n: '沙拉鸡胸（便利店）', a: ['沙拉鸡','サラダチキン','即食鸡胸'], k: 105, p: 22, d: 115, u: '1包' },
+  { n: '鸡蛋', a: ['鸡蛋','蛋','卵','たまご','玉子','水煮蛋','煮蛋','ゆで卵'], k: 142, p: 12.2, d: 50, u: '1个' },
+  { n: '牛奶', a: ['牛奶','牛乳','ミルク','奶'], k: 61, p: 3.3, d: 200, u: '1杯' },
+  { n: '无糖豆浆', a: ['豆浆','豆乳','無調整豆乳'], k: 43, p: 3.6, d: 200, u: '1杯' },
+  { n: '希腊酸奶（无糖）', a: ['酸奶','希腊酸奶','ヨーグルト','ギリシャヨーグルト','オイコス'], k: 60, p: 10, d: 113, u: '1杯' },
+  { n: '蛋白粉', a: ['蛋白粉','乳清','プロテイン','whey','protein'], k: 400, p: 75, d: 30, u: '1勺' },
+  { n: '燕麦', a: ['燕麦','麦片','オートミール','oatmeal'], k: 350, p: 13.7, d: 40 },
+  { n: '吐司', a: ['吐司','面包','食パン','パン','白面包'], k: 248, p: 8.9, d: 60, u: '1片(6枚切)' },
+  { n: '全麦面包', a: ['全麦面包','全粒粉パン','全麦'], k: 251, p: 7.9, d: 60, u: '1片' },
+  { n: '饭团', a: ['饭团','おにぎり','御握り'], k: 170, p: 3.5, d: 110, u: '1个' },
+  { n: '乌冬面（煮）', a: ['乌冬','うどん','乌冬面'], k: 95, p: 2.6, d: 230, u: '1份' },
+  { n: '荞麦面（煮）', a: ['荞麦','そば','蕎麦','荞麦面'], k: 130, p: 4.8, d: 200, u: '1份' },
+  { n: '意大利面（干）', a: ['意面','意大利面','パスタ','スパゲッティ'], k: 347, p: 12.9, d: 100 },
+  { n: '红薯（蒸）', a: ['红薯','地瓜','番薯','さつまいも','焼き芋','烤红薯'], k: 131, p: 1.2, d: 150 },
+  { n: '土豆', a: ['土豆','马铃薯','じゃがいも','ポテト'], k: 59, p: 1.8, d: 150 },
+  { n: '香蕉', a: ['香蕉','バナナ'], k: 93, p: 1.1, d: 100, u: '1根' },
+  { n: '苹果', a: ['苹果','りんご','林檎'], k: 53, p: 0.2, d: 250, u: '1个' },
+  { n: '西兰花', a: ['西兰花','西蓝花','ブロッコリー','花椰菜'], k: 37, p: 5.4, d: 100 },
+  { n: '豆腐（木棉）', a: ['豆腐','木棉豆腐','木綿豆腐','老豆腐','とうふ'], k: 73, p: 7.0, d: 150 },
+  { n: '纳豆', a: ['纳豆','納豆','なっとう'], k: 190, p: 16.5, d: 45, u: '1盒' },
+  { n: '三文鱼', a: ['三文鱼','鲑鱼','サーモン','鮭','さけ'], k: 200, p: 20, d: 100 },
+  { n: '金枪鱼罐头（水浸）', a: ['金枪鱼','吞拿鱼','ツナ','ツナ缶','tuna'], k: 70, p: 16, d: 70, u: '1罐' },
+  { n: '瘦牛肉', a: ['牛肉','瘦牛肉','牛もも','ビーフ'], k: 140, p: 21, d: 100 },
+  { n: '猪里脊', a: ['猪肉','里脊','猪里脊','豚ヒレ','豚肉'], k: 130, p: 22, d: 100 },
+  { n: '炸鸡块', a: ['炸鸡','唐扬','唐揚げ','からあげ','鸡块'], k: 290, p: 16, d: 100 },
+  { n: '杏仁', a: ['杏仁','アーモンド','坚果','almond'], k: 609, p: 19.6, d: 25, u: '一小把' },
+  { n: '可乐', a: ['可乐','コーラ','cola'], k: 45, p: 0, d: 350, u: '1罐' },
+  { n: '啤酒', a: ['啤酒','ビール','beer'], k: 40, p: 0.3, d: 350, u: '1罐' },
+];
+
+const DEFAULT_PRESETS = [
+  { name: '米饭 50g生米', cal: 173, pro: 3.1 },
+  { name: '水煮鸡胸肉 100g', cal: 130, pro: 25 },
+  { name: '鸡蛋 1个', cal: 71, pro: 6.1 },
+  { name: '蛋白粉 1勺', cal: 120, pro: 22.5 },
+];
+
+// ===== 存储 =====
+// 与旧版共用同一个后端（Apps Script 存整份 state）。本页只往
+// state.intake.days[日期].meals[餐次] 里加/删条目，其他数据（重训、设置）原样保留。
+const LS = {
+  state: 'intake-simple-state',
+  pending: 'intake-simple-pending',
+  presets: 'intake-simple-presets',
+  url: 'health-tracker-api-url',     // 与旧版同名：同域名下打开时无需重新输入
+  token: 'health-tracker-api-token',
+};
+const load = (k, fb) => { try { return JSON.parse(localStorage.getItem(k)) ?? fb; } catch { return fb; } };
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+let state = load(LS.state, { intake: { days: {} } });
+let pending = load(LS.pending, []);          // [{op:'add', date, meal, item} | {op:'del', date, id}]
+let presets = load(LS.presets, DEFAULT_PRESETS);
+
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, '0');
+const dateKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const r1 = (x) => Math.round(x * 10) / 10;
+const num = (s) => { const v = parseFloat(String(s).replace(/[^\d.]/g, '')); return isFinite(v) ? v : 0; };
+
+// 跟旧版一致的时段划分，按当前时间自动归到哪一餐
+function mealFor(d = new Date()) {
+  const h = d.getHours() + d.getMinutes() / 60;
+  if (h >= 5 && h < 11) return 'breakfast';
+  if (h >= 11.5 && h < 15) return 'lunch';
+  if (h >= 17 && h < 21) return 'dinner';
+  return 'snack';
+}
+
+function applyOp(st, o) {
+  st.intake = st.intake || {}; st.intake.days = st.intake.days || {};
+  const days = st.intake.days;
+  if (o.op === 'add') {
+    const day = days[o.date] = days[o.date] || { meals: {}, burn: null };
+    day.meals = Object.assign({ breakfast: [], lunch: [], dinner: [], snack: [] }, day.meals);
+    if (!Object.values(day.meals).flat().some((it) => it.id === o.item.id)) day.meals[o.meal].push(o.item);
+  } else if (o.op === 'del' && days[o.date]) {
+    const m = days[o.date].meals || {};
+    for (const k in m) m[k] = m[k].filter((it) => it.id !== o.id);
+  }
+}
+
+function todayItems() {
+  const day = (state.intake.days || {})[dateKey()];
+  if (!day) return [];
+  return Object.values(day.meals || {}).flat()
+    .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+}
+
+// ===== 识别食物 =====
+let picked = null;
+function match(q) {
+  q = q.trim().toLowerCase();
+  if (!q) return [];
+  const scored = [];
+  for (const f of FOODS) {
+    let s = 0;
+    for (const a of [f.n, ...f.a]) {
+      const al = a.toLowerCase();
+      if (al === q) s = Math.max(s, 3);
+      else if (al.startsWith(q) || q.startsWith(al)) s = Math.max(s, 2);
+      else if (al.includes(q) || q.includes(al)) s = Math.max(s, 1);
+    }
+    if (s) scored.push([s, f]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, 3).map((x) => x[1]);
+}
+
+function renderSugs() {
+  const list = match($('name').value);
+  $('sugs').innerHTML = list.map((f, i) =>
+    `<button class="sug ${picked === f ? 'on' : ''}" data-i="${FOODS.indexOf(f)}">${f.n}<span>${f.k} kcal · 蛋白 ${f.p}g / 100g</span></button>`
+  ).join('');
+}
+
+function pick(f) {
+  picked = f;
+  $('grams').value = f.d;
+  $('grams-label').textContent = f.u ? `重量 g（${f.u}）` : '重量 g';
+  recalc();
+  renderSugs();
+}
+
+function recalc() {
+  if (!picked) { updateHint(); return; }
+  const g = num($('grams').value);
+  $('cal').value = Math.round(picked.k * g / 100);
+  $('pro').value = r1(picked.p * g / 100);
+  updateHint();
+}
+
+function updateHint() {
+  const meal = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' }[mealFor()];
+  $('hint').textContent = picked
+    ? `按 ${picked.n} 每100g ${picked.k}kcal / ${picked.p}g 估算 · 记到 ${hm()} ${meal}`
+    : `记到 ${hm()} ${meal}`;
+  $('add').disabled = !($('name').value.trim() || num($('cal').value) || num($('pro').value));
+}
+
+// ===== 记录 =====
+function addEntry(name, cal, pro) {
+  const now = new Date();
+  const item = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    category: 'protein', cal: Math.round(cal), protein: r1(pro), name, time: hm(now),
+  };
+  const o = { op: 'add', date: dateKey(now), meal: mealFor(now), item };
+  applyOp(state, o); pending.push(o);
+  save(LS.state, state); save(LS.pending, pending);
+  render(); toast(`已记录 ${name || ''} ${item.cal}kcal`);
+  sync();
+}
+
+function delEntry(id) {
+  const o = { op: 'del', date: dateKey(), id };
+  applyOp(state, o); pending.push(o);
+  save(LS.state, state); save(LS.pending, pending);
+  render(); sync();
+}
+
+$('add').onclick = () => {
+  const name = $('name').value.trim() || (picked && picked.n) || '未命名';
+  const g = num($('grams').value);
+  const label = picked && g ? `${name} ${g}g` : name;
+  addEntry(label, num($('cal').value), num($('pro').value));
+  $('name').value = $('grams').value = $('cal').value = $('pro').value = '';
+  picked = null; $('grams-label').textContent = '重量 g';
+  renderSugs(); updateHint();
+};
+
+$('name').addEventListener('input', () => {
+  const list = match($('name').value);
+  // 输入正好对上某个食物时自动选中；否则取消选中，让你手填
+  if (list[0] && match($('name').value).length && list[0] !== picked &&
+      [list[0].n, ...list[0].a].some((a) => a.toLowerCase() === $('name').value.trim().toLowerCase())) pick(list[0]);
+  else if (picked && !list.includes(picked)) { picked = null; $('grams').value = ''; $('grams-label').textContent = '重量 g'; }
+  renderSugs(); updateHint();
+});
+$('sugs').addEventListener('click', (e) => {
+  const b = e.target.closest('.sug'); if (b) pick(FOODS[+b.dataset.i]);
+});
+$('grams').addEventListener('input', recalc);
+['cal', 'pro'].forEach((id) => $(id).addEventListener('input', updateHint));
+
+// ===== 常吃 =====
+let editing = false;
+function renderPresets() {
+  $('presets').classList.toggle('editing', editing);
+  $('presets').innerHTML = presets.map((p, i) =>
+    `<button class="chip" data-i="${i}">${p.name}<small>${p.cal}kcal · ${p.pro}g</small></button>`
+  ).join('') +
+  `<button class="chip edit" id="p-save">＋ 存当前为常吃</button>` +
+  `<button class="chip edit" id="p-edit">${editing ? '完成' : '删除…'}</button>`;
+}
+$('presets').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  if (b.id === 'p-edit') { editing = !editing; renderPresets(); return; }
+  if (b.id === 'p-save') {
+    const name = $('name').value.trim(); const cal = num($('cal').value);
+    if (!name || !cal) { toast('先在上面填好名称和热量'); return; }
+    const g = num($('grams').value);
+    presets.push({ name: picked && g ? `${name} ${g}g` : name, cal: Math.round(cal), pro: r1(num($('pro').value)) });
+    save(LS.presets, presets); renderPresets(); toast('已存为常吃'); return;
+  }
+  const p = presets[+b.dataset.i];
+  if (editing) { presets.splice(+b.dataset.i, 1); save(LS.presets, presets); renderPresets(); return; }
+  addEntry(p.name, p.cal, p.pro);
+});
+
+// ===== 渲染 =====
+function render() {
+  const items = todayItems();
+  const cal = items.reduce((s, it) => s + (+it.cal || 0), 0);
+  const pro = items.reduce((s, it) => s + (+it.protein || 0), 0);
+  $('sum-cal').innerHTML = `${Math.round(cal)}<small>kcal</small>`;
+  $('sum-pro').innerHTML = `${r1(pro)}<small>g</small>`;
+  $('list').innerHTML = items.length ? items.slice().reverse().map((it) => `
+    <div class="item">
+      <span class="t">${it.time || '—'}</span>
+      <span class="n">${it.name || '（旧记录）'}</span>
+      <span class="k">${Math.round(+it.cal || 0)} kcal<small>${r1(+it.protein || 0)}g 蛋白</small></span>
+      <button class="x" data-id="${it.id}" aria-label="删除">×</button>
+    </div>`).join('') : '<div class="empty">今天还没有记录</div>';
+}
+$('list').addEventListener('click', (e) => {
+  const b = e.target.closest('.x'); if (b) delEntry(b.dataset.id);
+});
+
+function tick() {
+  const d = new Date();
+  $('clock').textContent = hm(d);
+  $('date').textContent = `${d.getMonth() + 1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]}`;
+  updateHint();
+}
+
+let toastT;
+function toast(msg) {
+  $('toast').textContent = msg; $('toast').classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 1600);
+}
+
+// ===== 同步到 Google Sheet（可选）=====
+// 每次：先拉服务器最新整份 state → 把本机未上传的操作叠上去 → 整份传回。
+// 这样别的设备/旧版写的数据不会被覆盖。
+let syncing = false;
+function setSync(cls, text) { $('sync').className = 'sync ' + cls; $('sync').textContent = text; }
+
+async function sync() {
+  const url = localStorage.getItem(LS.url), token = localStorage.getItem(LS.token);
+  if (!url || !token) { setSync(pending.length ? 'dirty' : '', '仅本机 · 点此连接'); return; }
+  if (syncing) return; syncing = true;
+  setSync('', '同步中…');
+  try {
+    const res = await fetch(`${url}?token=${encodeURIComponent(token)}`);
+    const server = await res.json();
+    if (server.error) throw new Error(server.error);
+    const sent = pending.slice();
+    sent.forEach((o) => applyOp(server, o));
+    if (sent.length) {
+      const r = await fetch(url, { method: 'POST', body: JSON.stringify({ token, state: server }) });
+      const d = await r.json(); if (d.error) throw new Error(d.error);
+    }
+    pending = pending.slice(sent.length);
+    state = server;
+    pending.forEach((o) => applyOp(state, o));
+    save(LS.state, state); save(LS.pending, pending);
+    render(); setSync('ok', `已同步 ${hm()}`);
+  } catch (e) {
+    setSync('dirty', `${pending.length} 条未上传 · 点此重试`);
+  } finally { syncing = false; }
+}
+
+$('sync').onclick = () => {
+  if (!localStorage.getItem(LS.url) || !localStorage.getItem(LS.token)) {
+    const url = (prompt('Apps Script 后端地址（/exec 结尾）：') || '').trim();
+    const token = (prompt('密码（token）：') || '').trim();
+    if (url && token) { localStorage.setItem(LS.url, url); localStorage.setItem(LS.token, token); }
+  }
+  sync();
+};
+
+renderPresets(); render(); tick(); sync();
+setInterval(tick, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); render(); sync(); } });
+</script>
+</body>
+</html>
